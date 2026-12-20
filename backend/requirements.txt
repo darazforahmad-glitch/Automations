@@ -19,6 +19,7 @@ django-filter==26.2
 django-timezone-field==7.2.2
 djangorestframework==3.18.3
 djangorestframework_simplejwt==5.5.1
+gunicorn==27.0.1
 idna==3.22
 kombu==5.7.0
 oauthlib==4.0.1
@@ -42,3 +43,4 @@ tzlocal==5.4.5
 urllib3==2.8.1
 vine==5.1.0
 wcwidth==0.9.6
+whitenoise==6.12.0

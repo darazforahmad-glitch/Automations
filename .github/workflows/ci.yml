@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A new push to the same branch cancels the previous run instead of queueing.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (Django + Celery)
+    runs-on: ubuntu-latest
+
+    # Real Postgres, because the scheduler depends on
+    # select_for_update(skip_locked=True) — SQLite cannot express it.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: scheduler
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/scheduler
+      REDIS_URL: redis://localhost:6379/0
+      # Throwaway values: the tests never reach a real platform, and the
+      # Fernet key only has to be a valid key, not a secret one.
+      DJANGO_SECRET_KEY: ci-only-secret-key-long-enough-to-satisfy-security-checks
+      FERNET_KEY: s7CfAQ0ipOzSLFh5pMVnE1YUIeAqBuMhlGCLK8ynyR0=
+      DJANGO_DEBUG: "False"
+      DRY_RUN_PUBLISHING: "True"
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Check for missing migrations
+        # Fails if a model was changed without makemigrations — otherwise the
+        # mistake only surfaces on deploy.
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Security checks
+        # Treats warnings as failures, so weakening the production settings
+        # breaks the build rather than being discovered in production.
+        run: python manage.py check --deploy --fail-level WARNING
+        env:
+          DJANGO_BEHIND_TLS: "True"
+
+      - name: Run tests
+        run: python manage.py test --verbosity 2
+
+  frontend:
+    name: Frontend (Next.js)
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npx eslint lib components app
+
+      - name: Build
+        run: npm run build
+
+  docker:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

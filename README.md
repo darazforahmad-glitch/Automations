@@ -1,5 +1,7 @@
 # Post Scheduler
 
+[![CI](https://github.com/darazforahmad-glitch/Automations/actions/workflows/ci.yml/badge.svg)](https://github.com/darazforahmad-glitch/Automations/actions/workflows/ci.yml)
+
 Schedules daily posts to LinkedIn and X. Django REST backend, Celery scheduler,
 Next.js frontend.
 
@@ -34,11 +36,18 @@ Backend (first run):
 cd backend && cp .env.example .env
 ```
 
-Generate the two keys and paste them into `.env`:
+Two keys are required — generate both and paste them into `.env`:
+
+```bash
+python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
+```
 
 ```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
+
+`DJANGO_DEBUG` defaults to **False**. The copied `.env` sets it to `True` for
+local development — never do that on a deployed instance.
 
 Then:
 
@@ -73,7 +82,41 @@ admin at `http://localhost:8080/admin/`. The seed command creates `demo` /
 > Ports: this project uses **8080**, not 8000 — port 8000 is already taken on
 > this machine.
 
-Or run everything in containers with `docker compose up`.
+## Deploying
+
+```bash
+docker compose up -d
+```
+
+That is the whole deployment: Postgres, Redis, gunicorn, one worker, one beat.
+The image runs gunicorn as a non-root user with static files baked in and
+served by WhiteNoise, so no nginx is required in front. Migrations run once via
+the entrypoint on the `web` container only, so worker and beat cannot race them.
+
+`docker-compose.yml` pins `DJANGO_DEBUG=False`, overriding `backend/.env` —
+the deployment must not depend on how your local env file happens to be set.
+If you put a TLS-terminating proxy in front, set `DJANGO_BEHIND_TLS=True` to
+turn on the SSL redirect and secure cookies.
+
+Note the compose file does **not** bind-mount the source, so code changes need
+`docker compose build`. For development, run the dev server and Celery on the
+host and use `docker compose up -d db redis` for infrastructure only.
+
+## CI
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and
+pull request:
+
+| Job | What it checks |
+|---|---|
+| Backend | missing migrations, `check --deploy` (warnings fail), 20 tests against real Postgres + Redis |
+| Frontend | `tsc --noEmit`, ESLint, production build |
+| Docker | the backend image still builds |
+
+The deploy check treats warnings as errors, so weakening the production
+settings breaks the build instead of being discovered in production. Tests run
+against real Postgres because the scheduler relies on
+`select_for_update(skip_locked=True)`, which SQLite cannot express.
 
 ## How the scheduling works
 
