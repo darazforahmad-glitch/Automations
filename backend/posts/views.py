@@ -13,7 +13,7 @@ from .serializers import (
     SchedulePostSerializer,
     TopicSerializer,
 )
-from .services import cancel_publication, schedule_post
+from .services import SchedulingConflict, cancel_publication, schedule_post
 from .tasks import publish_publication
 
 
@@ -62,13 +62,17 @@ class PostViewSet(viewsets.ModelViewSet):
         )
         serializer.is_valid(raise_exception=True)
 
-        publications = schedule_post(
-            post=post,
-            accounts=serializer.accounts,
-            scheduled_at=serializer.validated_data.get("scheduled_at"),
-            texts=serializer.validated_data.get("texts"),
-            queue_immediately=serializer.validated_data["queue_immediately"],
-        )
+        try:
+            publications = schedule_post(
+                post=post,
+                accounts=serializer.accounts,
+                scheduled_at=serializer.validated_data.get("scheduled_at"),
+                texts=serializer.validated_data.get("texts"),
+                queue_immediately=serializer.validated_data["queue_immediately"],
+            )
+        except SchedulingConflict as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
+
         return Response(
             PublicationSerializer(publications, many=True).data,
             status=status.HTTP_201_CREATED,
@@ -87,12 +91,16 @@ class PostViewSet(viewsets.ModelViewSet):
         )
         serializer.is_valid(raise_exception=True)
 
-        publications = schedule_post(
-            post=post,
-            accounts=serializer.accounts,
-            scheduled_at=timezone.now(),
-            texts=serializer.validated_data.get("texts"),
-        )
+        try:
+            publications = schedule_post(
+                post=post,
+                accounts=serializer.accounts,
+                scheduled_at=timezone.now(),
+                texts=serializer.validated_data.get("texts"),
+            )
+        except SchedulingConflict as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
+
         for publication in publications:
             claimed = Publication.objects.filter(
                 pk=publication.pk, status=Publication.Status.QUEUED
