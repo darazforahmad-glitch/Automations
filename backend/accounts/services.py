@@ -88,6 +88,31 @@ def complete_connect(platform: str, code: str, state_payload: dict) -> SocialAcc
     return account
 
 
+class _NeedsReauth(Exception):
+    """Internal signal: the connection cannot be repaired without the user.
+
+    Raised inside the locked transaction and handled outside it, because the
+    rollback would otherwise discard the status update (see below).
+    """
+
+
+def _flag_for_reauth(account_id: int, reason: str) -> None:
+    """Record that an account must be reconnected.
+
+    This has to run *outside* the transaction that discovered the problem.
+    Writing the status and then raising from inside `atomic()` rolls the write
+    back with everything else, so the account stays `active`, the UI never shows
+    "needs reconnection", and the only symptom is posts quietly failing. A bare
+    queryset update is used because the in-memory instance belongs to the
+    rolled-back transaction.
+    """
+    SocialAccount.objects.filter(pk=account_id).update(
+        status=SocialAccount.Status.NEEDS_REAUTH,
+        last_error=reason[:2000],
+        updated_at=timezone.now(),
+    )
+
+
 def ensure_fresh_token(account_id: int) -> str:
     """Return a usable access token for the account, refreshing if necessary.
 
@@ -95,33 +120,32 @@ def ensure_fresh_token(account_id: int) -> str:
     spend the same single-use X refresh token — one would invalidate the other
     and silently break the connection.
     """
-    with transaction.atomic():
-        account = SocialAccount.objects.select_for_update().get(pk=account_id)
+    try:
+        with transaction.atomic():
+            account = SocialAccount.objects.select_for_update().get(pk=account_id)
 
-        if not account.needs_refresh():
-            if not account.access_token:
-                raise TokenRefreshError(f"{account} has no access token — reconnect it.")
+            if not account.needs_refresh():
+                if not account.access_token:
+                    raise _NeedsReauth(f"{account} has no access token — reconnect it.")
+                return account.access_token
+
+            if not account.can_refresh:
+                raise _NeedsReauth(
+                    f"{account} needs to be reconnected — its token expired and "
+                    f"{account.platform} issued no refresh token."
+                )
+
+            provider = get_provider(account.platform)
+            try:
+                bundle = provider.refresh(account.refresh_token)
+            except OAuthError as exc:
+                raise _NeedsReauth(str(exc)) from exc
+
+            apply_tokens(account, bundle)
+            account.save()
+            logger.info("Refreshed token for %s", account)
             return account.access_token
-
-        if not account.can_refresh:
-            account.status = SocialAccount.Status.NEEDS_REAUTH
-            account.last_error = "Access token expired and this platform cannot refresh it."
-            account.save(update_fields=["status", "last_error", "updated_at"])
-            raise TokenRefreshError(
-                f"{account} needs to be reconnected — its token expired and "
-                f"{account.platform} issued no refresh token."
-            )
-
-        provider = get_provider(account.platform)
-        try:
-            bundle = provider.refresh(account.refresh_token)
-        except OAuthError as exc:
-            account.status = SocialAccount.Status.NEEDS_REAUTH
-            account.last_error = str(exc)
-            account.save(update_fields=["status", "last_error", "updated_at"])
-            raise TokenRefreshError(str(exc)) from exc
-
-        apply_tokens(account, bundle)
-        account.save()
-        logger.info("Refreshed token for %s", account)
-        return account.access_token
+    except _NeedsReauth as exc:
+        _flag_for_reauth(account_id, str(exc))
+        logger.warning("Account %s needs re-authorization: %s", account_id, exc)
+        raise TokenRefreshError(str(exc)) from exc
