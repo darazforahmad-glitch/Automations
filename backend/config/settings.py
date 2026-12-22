@@ -242,6 +242,14 @@ DISPATCH_GRACE_PERIOD_MINUTES = int(os.getenv("DISPATCH_GRACE_PERIOD_MINUTES", "
 # Warn this many days before a LinkedIn token expires (it cannot be refreshed).
 TOKEN_EXPIRY_WARNING_DAYS = int(os.getenv("TOKEN_EXPIRY_WARNING_DAYS", "7"))
 
+# --- AI drafting ------------------------------------------------------------
+
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+AI_MODEL = os.getenv("AI_MODEL", "claude-opus-5")
+# Cap per request. More than a handful of drafts at once is hard to review, and
+# an unreviewed generated post is the one thing this project must never ship.
+AI_MAX_DRAFTS = int(os.getenv("AI_MAX_DRAFTS", "5"))
+
 OAUTH_REDIRECT_BASE = os.getenv("OAUTH_REDIRECT_BASE", "http://localhost:8000")
 FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost:3000")
 

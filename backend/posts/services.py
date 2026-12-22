@@ -170,8 +170,12 @@ def schedule_post(
 
     for account in accounts:
         when = scheduled_at or next_available_slot(post.user, account)
-        rendered = texts.get(account.platform) or render_for_platform(
-            post.body, account.platform
+        # Explicit override wins, then any stored per-platform copy (AI drafting
+        # writes both variants up front), then the trimmed body as a fallback.
+        rendered = (
+            texts.get(account.platform)
+            or (post.platform_variants or {}).get(account.platform)
+            or render_for_platform(post.body, account.platform)
         )
 
         publication, created = Publication.objects.update_or_create(

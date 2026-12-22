@@ -114,6 +114,7 @@ class PostSerializer(serializers.ModelSerializer):
             "topic",
             "topic_name",
             "tags",
+            "platform_variants",
             "status",
             "source",
             "platform_counts",
@@ -124,15 +125,43 @@ class PostSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "platform_counts", "publications", "created_at", "updated_at"]
 
     def get_platform_counts(self, obj) -> dict:
-        """What this body costs on each platform, for the composer's counters."""
-        return {
-            platform: {
-                "characters": len(render_for_platform(obj.body, platform)),
-                "limit": text_limit_for(platform),
-                "over_limit": len(obj.body) > text_limit_for(platform),
+        """What this post costs on each platform, for the composer's counters.
+
+        Reflects the stored per-platform copy where there is one, so the counts
+        match what would actually be published rather than the shared body.
+        """
+        variants = obj.platform_variants or {}
+        counts = {}
+        for platform in Platform.values:
+            text = variants.get(platform) or render_for_platform(obj.body, platform)
+            limit = text_limit_for(platform)
+            counts[platform] = {
+                "characters": len(text),
+                "limit": limit,
+                "over_limit": len(text) > limit,
             }
-            for platform in Platform.values
-        }
+        return counts
+
+
+class GenerateDraftsSerializer(serializers.Serializer):
+    """Input for POST /posts/generate/."""
+
+    count = serializers.IntegerField(default=3, min_value=1, max_value=10)
+    topic = serializers.PrimaryKeyRelatedField(
+        queryset=Topic.objects.none(), required=False, allow_null=True
+    )
+    guidance = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=2000,
+        help_text="Optional direction for this batch, e.g. 'focus on the Celery work'.",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        request = self.context.get("request")
+        if request is not None and request.user.is_authenticated:
+            self.fields["topic"].queryset = Topic.objects.filter(user=request.user)
 
 
 class SchedulePostSerializer(serializers.Serializer):

@@ -62,6 +62,8 @@ export interface Post {
   topic: number | null;
   topic_name: string | null;
   tags: string[];
+  /** Per-platform copy, keyed by platform. Wins over the shared body. */
+  platform_variants: Partial<Record<Platform, string>>;
   status: "draft" | "approved" | "archived";
   source: "manual" | "ai";
   platform_counts: Record<Platform, PlatformCount>;
@@ -91,6 +93,8 @@ export interface SchedulePreference {
   timezone_name: string;
   daily_slots: string[];
   weekdays_only: boolean;
+  /** How the author describes their own voice, passed to the drafting model. */
+  writing_voice: string;
   updated_at: string;
 }
 

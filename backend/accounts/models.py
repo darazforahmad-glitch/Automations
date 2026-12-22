@@ -115,6 +115,9 @@ class SchedulePreference(TimeStampedModel):
     # e.g. ["09:15", "17:30"] — the daily windows a post can be slotted into.
     daily_slots = models.JSONField(default=list, blank=True)
     weekdays_only = models.BooleanField(default=True)
+    # Free text the author writes about how they sound, passed to the drafting
+    # model. Describing a voice works far better than any tone parameter.
+    writing_voice = models.TextField(blank=True)
 
     def __str__(self) -> str:
         return f"Schedule for {self.user} ({self.timezone_name})"
