@@ -7,8 +7,8 @@ import { AuthGate } from "@/components/AuthGate";
 import { PublicationRow } from "@/components/PublicationRow";
 import { Button, Card, EmptyState, ErrorNote, Spinner } from "@/components/ui";
 import { formatDayHeading, formatRelative, groupByDay } from "@/lib/format";
-import { useResource } from "@/lib/hooks";
-import type { Paginated, Publication, QueueSummary } from "@/lib/types";
+import { usePaginatedResource, useResource } from "@/lib/hooks";
+import type { Publication, QueueSummary } from "@/lib/types";
 
 const FILTERS = [
   { key: "upcoming", label: "Upcoming" },
@@ -47,7 +47,7 @@ function Queue() {
   const summary = useResource<QueueSummary>("/publications/summary/", {
     refreshMs: 20_000,
   });
-  const publications = useResource<Paginated<Publication>>(buildPath(filter), {
+  const publications = usePaginatedResource<Publication>(buildPath(filter), {
     refreshMs: 20_000,
   });
 
@@ -56,7 +56,7 @@ function Queue() {
     publications.reload();
   }
 
-  const groups = groupByDay(publications.data?.results ?? []);
+  const groups = groupByDay(publications.items);
 
   return (
     <div className="flex flex-col gap-6">
@@ -81,7 +81,7 @@ function Queue() {
         <Stat label="Failed" value={summary.data?.failed} tone="danger" />
       </div>
 
-      <div className="flex flex-wrap gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         {FILTERS.map((option) => (
           <button
             key={option.key}
@@ -95,11 +95,18 @@ function Queue() {
             {option.label}
           </button>
         ))}
+        {publications.count > 0 && (
+          <span className="ml-auto text-xs text-muted tabular-nums">
+            {publications.items.length < publications.count
+              ? `showing ${publications.items.length} of ${publications.count}`
+              : `${publications.count} total`}
+          </span>
+        )}
       </div>
 
       <ErrorNote>{publications.error}</ErrorNote>
 
-      {publications.loading && !publications.data ? (
+      {publications.loading ? (
         <div className="flex justify-center py-16 text-muted">
           <Spinner className="h-6 w-6" />
         </div>
@@ -139,6 +146,18 @@ function Queue() {
               </Card>
             </section>
           ))}
+
+          {publications.hasMore && (
+            <div className="flex justify-center">
+              <Button
+                variant="secondary"
+                loading={publications.loadingMore}
+                onClick={publications.loadMore}
+              >
+                Load {publications.count - publications.items.length} more
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -123,7 +123,11 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   const { method = "GET", body, retrying = false } = options;
   const access = tokens.access;
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  // DRF returns absolute `next`/`previous` links, so accept either form and
+  // only prefix the relative ones.
+  const url = /^https?:\/\//.test(path) ? path : `${API_BASE}${path}`;
+
+  const response = await fetch(url, {
     method,
     headers: {
       "Content-Type": "application/json",
