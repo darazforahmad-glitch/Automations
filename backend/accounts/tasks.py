@@ -5,6 +5,8 @@ from celery import shared_task
 from django.conf import settings
 from django.utils import timezone
 
+from notifications import Severity, notify
+
 from .models import SocialAccount
 from .services import TokenRefreshError, ensure_fresh_token
 
@@ -54,11 +56,20 @@ def warn_about_expiring_tokens() -> dict:
     warned = []
     for account in at_risk:
         days = account.expires_in_days
-        logger.warning(
-            "ACTION NEEDED: reconnect %s — token expires in %s day(s) and cannot "
-            "be refreshed automatically.",
-            account,
-            days,
+        notify(
+            f"Reconnect {account.get_platform_display()} within {days} day(s)",
+            (
+                f"{account} cannot refresh its own token. Once it expires, "
+                f"scheduled posts to this account will start failing.\n\n"
+                f"Reconnect it from the Accounts page."
+            ),
+            severity=Severity.CRITICAL if (days or 0) <= 2 else Severity.WARNING,
+            # Keyed per account per day so the daily check nags once a day at
+            # most, and escalating urgency still gets through.
+            key=f"token-expiry:{account.pk}:{days}",
+            url=f"{settings.FRONTEND_BASE_URL.rstrip('/')}/accounts",
+            account=str(account),
+            expires_in_days=days,
         )
         warned.append({"account": str(account), "expires_in_days": days})
     return {"warned": warned}

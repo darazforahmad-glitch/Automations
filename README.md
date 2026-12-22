@@ -182,6 +182,37 @@ that, the automation would simply stop two months in with no error.
 2. Connect both accounts from the Accounts page.
 3. Set `DRY_RUN_PUBLISHING=False` and restart the worker.
 
+## Notifications
+
+Two failure modes here are silent by nature: a LinkedIn token expiring with no
+refresh path, and a publication stranded mid-publish. Both are detected — the
+point of this module is that the detection actually reaches you.
+
+Alerts fire on an expiring token that cannot refresh itself, a publication
+stuck in `publishing`, and a post that failed permanently.
+
+The default channel is `console`, which writes to the log and therefore reaches
+nobody. **Set a real one.** `ntfy` is the least work — pick an unguessable
+topic, install the app, subscribe to the same topic:
+
+```bash
+NOTIFY_CHANNELS=ntfy
+NTFY_TOPIC=some-unguessable-topic-name
+```
+
+`telegram` and `email` are also available (see [.env.example](backend/.env.example)).
+Prove it works before you depend on it:
+
+```bash
+cd backend && .venv/bin/python manage.py test_notification
+```
+
+Repeats of the same condition are throttled for `NOTIFY_THROTTLE_SECONDS`
+(20h), so the daily expiry check nags once a day rather than on every run.
+Escalating urgency still gets through, because the throttle key includes the
+day count. Delivery failures are logged and swallowed — a broken webhook must
+never take down a publish task.
+
 ## Operational notes
 
 - **Run exactly one `celery beat`.** Two schedulers dispatch every post twice.
