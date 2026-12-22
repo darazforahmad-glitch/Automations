@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 SLOT_SEARCH_DAYS = 60
 
 
+class SchedulingConflict(Exception):
+    """A publication cannot be scheduled given its current state."""
+
+
 # --- Per-platform rendering -------------------------------------------------
 
 
@@ -144,6 +148,26 @@ def schedule_post(
     )
     publications: list[Publication] = []
 
+    # Refuse before touching anything. update_or_create would happily reset a
+    # PUBLISHED row back to QUEUED; the duplicate guard in the publish task
+    # would then catch it, but only after the UI had shown the post as queued
+    # again. A row mid-flight is just as unsafe — the worker holds it.
+    locked = list(
+        Publication.objects.filter(
+            post=post,
+            account__in=accounts,
+            status__in=Publication.LOCKED_STATUSES,
+        ).select_related("account")
+    )
+    if locked:
+        details = ", ".join(
+            f"{p.account} ({p.get_status_display().lower()})" for p in locked
+        )
+        raise SchedulingConflict(
+            f"This post cannot be rescheduled for {details}. "
+            f"Copy it into a new post instead."
+        )
+
     for account in accounts:
         when = scheduled_at or next_available_slot(post.user, account)
         rendered = texts.get(account.platform) or render_for_platform(
@@ -158,6 +182,9 @@ def schedule_post(
                 "scheduled_at": when,
                 "status": status,
                 "last_error": "",
+                # An explicit (re)schedule is a fresh start, so a row that
+                # previously exhausted its retries gets its budget back.
+                "attempts": 0,
             },
         )
         PublishLog.record(

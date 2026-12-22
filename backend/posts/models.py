@@ -94,6 +94,12 @@ class Publication(TimeStampedModel):
     )
     #: Statuses a user is allowed to cancel from.
     CANCELLABLE_STATUSES = frozenset({Status.DRAFT, Status.QUEUED, Status.FAILED})
+    #: Statuses that must never be rescheduled — the post is either already out
+    #: on the platform, or in the hands of a worker right now. Cancelled and
+    #: skipped rows are deliberately absent: rescheduling those is the point.
+    LOCKED_STATUSES = frozenset(
+        {Status.PUBLISHED, Status.CLAIMED, Status.PUBLISHING}
+    )
 
     post = models.ForeignKey(
         Post, on_delete=models.CASCADE, related_name="publications"
