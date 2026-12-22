@@ -5,8 +5,10 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from .ai import AIConfigurationError, AIGenerationError, generate_drafts
 from .models import Post, Publication, Topic
 from .serializers import (
+    GenerateDraftsSerializer,
     PostSerializer,
     PublicationSerializer,
     PublishLogSerializer,
@@ -44,6 +46,37 @@ class PostViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
+
+    @action(detail=False, methods=["post"])
+    def generate(self, request):
+        """Generate draft posts with Claude.
+
+        Everything created here is a DRAFT and still has to be approved and
+        scheduled by hand — generated text never reaches a platform on its own.
+        """
+        serializer = GenerateDraftsSerializer(
+            data=request.data, context=self.get_serializer_context()
+        )
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            drafts = generate_drafts(
+                request.user,
+                count=serializer.validated_data["count"],
+                topic=serializer.validated_data.get("topic"),
+                guidance=serializer.validated_data.get("guidance", ""),
+            )
+        except AIConfigurationError as exc:
+            return Response(
+                {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+        except AIGenerationError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+        return Response(
+            self.get_serializer(drafts, many=True).data,
+            status=status.HTTP_201_CREATED,
+        )
 
     @action(detail=True, methods=["post"])
     def approve(self, request, pk=None):

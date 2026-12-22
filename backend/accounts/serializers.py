@@ -35,7 +35,13 @@ class SocialAccountSerializer(serializers.ModelSerializer):
 class SchedulePreferenceSerializer(serializers.ModelSerializer):
     class Meta:
         model = SchedulePreference
-        fields = ["timezone_name", "daily_slots", "weekdays_only", "updated_at"]
+        fields = [
+            "timezone_name",
+            "daily_slots",
+            "weekdays_only",
+            "writing_voice",
+            "updated_at",
+        ]
         read_only_fields = ["updated_at"]
 
     def validate_timezone_name(self, value):

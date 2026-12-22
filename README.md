@@ -182,6 +182,31 @@ that, the automation would simply stop two months in with no error.
 2. Connect both accounts from the Accounts page.
 3. Set `DRY_RUN_PUBLISHING=False` and restart the worker.
 
+## AI drafting
+
+The **Generate ideas** panel on the composer writes draft posts with Claude,
+using your topic bank and a voice description you write on the Accounts page.
+Describing how you sound ("dry, understated, concrete numbers over adjectives")
+steers output far better than any tone setting.
+
+It generates **both versions in one call** — a tight one for X, a longer one for
+LinkedIn — rather than writing once and trimming. 280 characters and 3000 are
+different formats, not the same post at two lengths.
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-...
+AI_MODEL=claude-opus-5
+```
+
+Without a key the button returns a clear 503 and the rest of the app is
+unaffected.
+
+**Everything generated is a draft.** Picking one loads it into the composer;
+you still edit and schedule it yourself. Generated text cannot reach a real
+profile without passing through the approval gate — which is the point, since
+an unreviewed AI post on your actual LinkedIn is the failure mode worth
+designing against.
+
 ## Operational notes
 
 - **Run exactly one `celery beat`.** Two schedulers dispatch every post twice.

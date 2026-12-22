@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import { AuthGate } from "@/components/AuthGate";
+import { DraftGenerator } from "@/components/DraftGenerator";
 import {
   Button,
   Card,
@@ -57,6 +58,9 @@ function Composer() {
   const [editing, setEditing] = useState<Platform | null>(null);
   const [when, setWhen] = useState("");
   const [result, setResult] = useState<Publication[] | null>(null);
+  // Set when the composer was filled from a generated draft, so submitting
+  // updates that draft rather than creating a second post for the same idea.
+  const [draftId, setDraftId] = useState<number | null>(null);
 
   const usable = useMemo(
     () => (accounts.data?.results ?? []).filter((a) => a.status === "active"),
@@ -83,11 +87,25 @@ function Composer() {
     );
   }
 
+  function loadDraft(draft: Post) {
+    setDraftId(draft.id);
+    setTitle(draft.title);
+    setBody(draft.body);
+    // Keep the generated per-platform copy as editable overrides.
+    setOverrides({ ...draft.platform_variants });
+    setEditing(null);
+  }
+
   const submit = useAction(async (publishNow: boolean) => {
-    const post = await api<Post>("/posts/", {
-      method: "POST",
-      body: { title, body, status: "approved" },
-    });
+    const post = draftId
+      ? await api<Post>(`/posts/${draftId}/`, {
+          method: "PATCH",
+          body: { title, body, status: "approved" },
+        })
+      : await api<Post>("/posts/", {
+          method: "POST",
+          body: { title, body, status: "approved" },
+        });
 
     const payload: Record<string, unknown> = { account_ids: selected };
     if (!publishNow && when) payload.scheduled_at = toIsoUtc(when);
@@ -150,6 +168,7 @@ function Composer() {
               setBody("");
               setOverrides({});
               setWhen("");
+              setDraftId(null);
             }}
           >
             Write another
@@ -167,6 +186,8 @@ function Composer() {
           Write once, adjust per platform, then pick a time.
         </p>
       </div>
+
+      <DraftGenerator onPick={loadDraft} />
 
       <Card className="flex flex-col gap-5 p-5">
         <Field label="Title" hint="For your own reference — never published.">

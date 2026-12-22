@@ -56,6 +56,9 @@ class Post(TimeStampedModel):
         Topic, on_delete=models.SET_NULL, null=True, blank=True, related_name="posts"
     )
     tags = models.JSONField(default=list, blank=True)
+    # Per-platform copy, keyed by platform: {"x": "...", "linkedin": "..."}.
+    # Takes precedence over trimming `body` when the post is scheduled.
+    platform_variants = models.JSONField(default=dict, blank=True)
     status = models.CharField(
         max_length=20, choices=Status.choices, default=Status.DRAFT
     )

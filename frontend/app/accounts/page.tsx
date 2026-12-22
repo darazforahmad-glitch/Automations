@@ -226,6 +226,7 @@ function ScheduleForm({ initial }: { initial: SchedulePreference }) {
   const [timezoneName, setTimezoneName] = useState(initial.timezone_name);
   const [slots, setSlots] = useState(initial.daily_slots.join(", "));
   const [weekdaysOnly, setWeekdaysOnly] = useState(initial.weekdays_only);
+  const [writingVoice, setWritingVoice] = useState(initial.writing_voice ?? "");
   const [saved, setSaved] = useState(false);
 
   const save = useAction(async () => {
@@ -238,6 +239,7 @@ function ScheduleForm({ initial }: { initial: SchedulePreference }) {
           .map((s) => s.trim())
           .filter(Boolean),
         weekdays_only: weekdaysOnly,
+        writing_voice: writingVoice,
       },
     });
     setSaved(true);
@@ -305,6 +307,21 @@ function ScheduleForm({ initial }: { initial: SchedulePreference }) {
         />
         Weekdays only
       </label>
+
+      <Field
+        label="Your writing voice"
+        hint="Used when generating drafts. Describing how you sound works better than any tone setting."
+      >
+        <textarea
+          className={`${inputClasses} min-h-24 resize-y`}
+          value={writingVoice}
+          onChange={(e) => {
+            setWritingVoice(e.target.value);
+            setSaved(false);
+          }}
+          placeholder="Dry and understated. Short sentences. Concrete numbers over adjectives. No exclamation marks."
+        />
+      </Field>
 
       <ErrorNote>{save.error}</ErrorNote>
 
