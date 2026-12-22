@@ -24,10 +24,14 @@ from .models import Publication, PublishLog
 
 logger = logging.getLogger("posts.tasks")
 
-#: Minutes to wait before re-attempting, indexed by attempt number.
+#: Minutes to wait before re-attempting, indexed by attempt number. Used only
+#: when the platform gave no reset time of its own.
 RETRY_BACKOFF_MINUTES = [2, 10, 30]
 #: A publication stuck mid-flight longer than this had its worker die.
 STUCK_AFTER_MINUTES = 15
+#: Padding added to a computed quota wait, so the retry lands after the window
+#: has definitely rolled over rather than one second short of it.
+QUOTA_WAIT_PADDING_SECONDS = 60
 
 
 @shared_task(name="posts.dispatch_due_publications")
@@ -93,6 +97,74 @@ def _skip_stale_publications(grace_cutoff) -> int:
     return count
 
 
+def quota_wait_seconds(account) -> int:
+    """Seconds until this account may post again, or 0 if it may post now.
+
+    A rolling 24-hour window, matching how the platforms actually count. The
+    wait is until the oldest post *inside* the window ages out, which is the
+    earliest moment a slot frees up.
+
+    Checked before publishing rather than relying on the 429: a rejection still
+    spends an API call, and on X's free tier those are scarce enough that
+    discovering the limit the hard way is itself a cost.
+    """
+    limit = settings.PLATFORM_DAILY_POST_LIMITS.get(account.platform, 0)
+    if limit <= 0:
+        return 0
+
+    now = timezone.now()
+    window_start = now - timedelta(hours=24)
+    in_window = (
+        Publication.objects.filter(
+            account=account,
+            status=Publication.Status.PUBLISHED,
+            published_at__gte=window_start,
+        )
+        .order_by("published_at")
+        .values_list("published_at", flat=True)
+    )
+
+    timestamps = list(in_window)
+    if len(timestamps) < limit:
+        return 0
+
+    frees_up_at = timestamps[0] + timedelta(hours=24)
+    return max(0, int((frees_up_at - now).total_seconds())) + QUOTA_WAIT_PADDING_SECONDS
+
+
+def _defer_for_quota(publication: Publication, wait_seconds: int) -> dict:
+    """Push a publication past the rate-limit window without spending a retry.
+
+    ``_begin_publishing`` has already counted an attempt, so give it back —
+    nothing was sent. Otherwise a busy day could exhaust a post's retry budget
+    without a single request ever reaching the platform.
+    """
+    publication.attempts = max(0, publication.attempts - 1)
+    publication.status = Publication.Status.QUEUED
+    publication.scheduled_at = timezone.now() + timedelta(seconds=wait_seconds)
+    publication.save(
+        update_fields=["status", "scheduled_at", "attempts", "updated_at"]
+    )
+
+    message = (
+        f"{publication.account.get_platform_display()} daily post limit reached; "
+        f"deferred {wait_seconds // 60} minute(s)."
+    )
+    PublishLog.record(
+        publication,
+        PublishLog.Event.RETRY,
+        message,
+        reason="daily_quota",
+        wait_seconds=wait_seconds,
+    )
+    logger.info("Publication %s deferred for quota: %s", publication.id, message)
+    return {
+        "publication": publication.id,
+        "result": "deferred_quota",
+        "wait_seconds": wait_seconds,
+    }
+
+
 @shared_task(name="posts.publish_publication")
 def publish_publication(publication_id: int) -> dict:
     """Send one publication to its platform."""
@@ -101,6 +173,12 @@ def publish_publication(publication_id: int) -> dict:
         return {"publication": publication_id, "result": "skipped"}
 
     publication = claimed
+
+    # Respect the platform's write quota before spending a request on it.
+    wait_seconds = quota_wait_seconds(publication.account)
+    if wait_seconds:
+        return _defer_for_quota(publication, wait_seconds)
+
     PublishLog.record(
         publication,
         PublishLog.Event.ATTEMPT,
@@ -190,10 +268,19 @@ def _handle_publish_error(publication: Publication, exc: PublishError) -> dict:
 
     retries_left = publication.attempts < publication.max_attempts
     if exc.retryable and retries_left:
-        index = min(publication.attempts - 1, len(RETRY_BACKOFF_MINUTES) - 1)
-        delay = RETRY_BACKOFF_MINUTES[index]
+        # Prefer the platform's own answer. A fixed 2/10/30 minute ladder is
+        # useless against a 24-hour window: all three attempts would be spent
+        # inside it and the post would fail for good while still rate limited.
+        if exc.retry_after_seconds is not None:
+            delay_seconds = exc.retry_after_seconds + QUOTA_WAIT_PADDING_SECONDS
+            source = "platform reset"
+        else:
+            index = min(publication.attempts - 1, len(RETRY_BACKOFF_MINUTES) - 1)
+            delay_seconds = RETRY_BACKOFF_MINUTES[index] * 60
+            source = "backoff"
+
         publication.status = Publication.Status.QUEUED
-        publication.scheduled_at = timezone.now() + timedelta(minutes=delay)
+        publication.scheduled_at = timezone.now() + timedelta(seconds=delay_seconds)
         publication.last_error = str(exc)[:2000]
         publication.save(
             update_fields=["status", "scheduled_at", "last_error", "updated_at"]
@@ -201,12 +288,24 @@ def _handle_publish_error(publication: Publication, exc: PublishError) -> dict:
         PublishLog.record(
             publication,
             PublishLog.Event.RETRY,
-            f"Retrying in {delay} minute(s): {exc}",
+            f"Retrying in {delay_seconds // 60} minute(s) ({source}): {exc}",
             attempt=publication.attempts,
             status_code=exc.status_code,
+            delay_seconds=delay_seconds,
+            delay_source=source,
         )
-        logger.warning("Publication %s requeued in %dm: %s", publication.id, delay, exc)
-        return {"publication": publication.id, "result": "requeued", "retry_in_minutes": delay}
+        logger.warning(
+            "Publication %s requeued in %ds (%s): %s",
+            publication.id,
+            delay_seconds,
+            source,
+            exc,
+        )
+        return {
+            "publication": publication.id,
+            "result": "requeued",
+            "retry_in_seconds": delay_seconds,
+        }
 
     publication.mark_failed(str(exc))
     PublishLog.record(

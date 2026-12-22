@@ -235,6 +235,16 @@ DRY_RUN_PUBLISHING = env_bool("DRY_RUN_PUBLISHING", True)
 # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 FERNET_KEY = os.getenv("FERNET_KEY", "")
 
+# Posts allowed per account in any rolling 24 hours. Checked before publishing
+# so the quota is respected rather than discovered as a 429 — a rate-limit
+# rejection still consumes an API call and, on X's free tier, those are scarce.
+# X free tier is roughly 17 writes per 24h per user; LinkedIn allows ~150.
+# Set to 0 to disable the check for a platform.
+PLATFORM_DAILY_POST_LIMITS = {
+    "x": int(os.getenv("X_DAILY_POST_LIMIT", "17")),
+    "linkedin": int(os.getenv("LINKEDIN_DAILY_POST_LIMIT", "150")),
+}
+
 # How many due publications a single dispatcher tick may claim.
 DISPATCH_BATCH_SIZE = int(os.getenv("DISPATCH_BATCH_SIZE", "20"))
 # A publication older than this is considered stale and will not be fired late.
