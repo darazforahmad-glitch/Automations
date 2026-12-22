@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     # local
     "core",
     "accounts",
+    "notifications",
     "posts",
 ]
 
@@ -251,6 +252,34 @@ X_CLIENT_SECRET = os.getenv("X_CLIENT_SECRET", "")
 LINKEDIN_CLIENT_ID = os.getenv("LINKEDIN_CLIENT_ID", "")
 LINKEDIN_CLIENT_SECRET = os.getenv("LINKEDIN_CLIENT_SECRET", "")
 LINKEDIN_API_VERSION = os.getenv("LINKEDIN_API_VERSION", "202506")
+
+# --- Notifications ----------------------------------------------------------
+
+# Where operational alerts go. "console" only writes to the log, which nobody
+# reads — add "ntfy" (easiest: a topic name is the entire setup) or "telegram"
+# so a dying LinkedIn token actually reaches you.
+NOTIFY_CHANNELS = env_list("NOTIFY_CHANNELS", "console")
+
+# Suppress repeats of the same condition within this window. The token-expiry
+# check runs daily for a week before expiry; without this it would nag daily.
+NOTIFY_THROTTLE_SECONDS = int(os.getenv("NOTIFY_THROTTLE_SECONDS", str(60 * 60 * 20)))
+
+NTFY_SERVER = os.getenv("NTFY_SERVER", "https://ntfy.sh")
+NTFY_TOPIC = os.getenv("NTFY_TOPIC", "")
+
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+
+NOTIFY_EMAIL_TO = os.getenv("NOTIFY_EMAIL_TO", "")
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "")
+EMAIL_BACKEND = os.getenv(
+    "DJANGO_EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"
+)
+EMAIL_HOST = os.getenv("EMAIL_HOST", "")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
 
 # --- Logging ----------------------------------------------------------------
 

@@ -18,6 +18,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from accounts.services import TokenRefreshError
+from notifications import Severity, notify
 from publishing import PublishError, get_publisher
 
 from .models import Publication, PublishLog
@@ -117,6 +118,7 @@ def publish_publication(publication_id: int) -> dict:
         publication.mark_failed(str(exc))
         PublishLog.record(publication, PublishLog.Event.ERROR, str(exc), needs_reauth=True)
         logger.error("Publication %s needs re-auth: %s", publication_id, exc)
+        _notify_failure(publication, str(exc), needs_reauth=True)
         return {"publication": publication_id, "result": "needs_reauth"}
     except PublishError as exc:
         return _handle_publish_error(publication, exc)
@@ -217,7 +219,26 @@ def _handle_publish_error(publication: Publication, exc: PublishError) -> dict:
         retryable=exc.retryable,
     )
     logger.error("Publication %s failed permanently: %s", publication.id, exc)
+    _notify_failure(publication, str(exc))
     return {"publication": publication.id, "result": "failed"}
+
+
+def _notify_failure(publication: Publication, error: str, needs_reauth: bool = False) -> None:
+    """Tell the operator a post will not go out without their involvement."""
+    notify(
+        f"Post failed to publish to {publication.account.get_platform_display()}",
+        (
+            f"{publication.post}\n\n"
+            f"Scheduled for {publication.scheduled_at:%Y-%m-%d %H:%M} UTC after "
+            f"{publication.attempts} attempt(s).\n\n"
+            f"{'Reconnect the account to fix this. ' if needs_reauth else ''}{error}"
+        ),
+        severity=Severity.CRITICAL if needs_reauth else Severity.WARNING,
+        key=f"publish-failed:{publication.pk}:{publication.attempts}",
+        url=f"{settings.FRONTEND_BASE_URL.rstrip('/')}/queue",
+        publication_id=publication.pk,
+        platform=publication.account.platform,
+    )
 
 
 @shared_task(name="posts.requeue_stuck_publications")
@@ -244,6 +265,18 @@ def requeue_stuck_publications() -> dict:
             "Publications stuck in PUBLISHING (may or may not have posted) — "
             "check these by hand: %s",
             stranded,
+        )
+        notify(
+            f"{len(stranded)} publication(s) stuck mid-publish",
+            (
+                f"These may or may not have reached the platform, so they are "
+                f"not retried automatically. Check them by hand:\n\n"
+                f"Publication ids: {', '.join(str(i) for i in stranded)}"
+            ),
+            severity=Severity.CRITICAL,
+            key=f"stranded:{','.join(str(i) for i in stranded)}",
+            url=f"{settings.FRONTEND_BASE_URL.rstrip('/')}/queue",
+            publication_ids=stranded,
         )
 
     if requeued:
