@@ -61,7 +61,9 @@ class LinkedInPublisher(BasePublisher):
         )
 
         if response.status_code >= 400:
-            raise classify_http_error(response.status_code, response.text)
+            raise classify_http_error(
+                response.status_code, response.text, response.headers
+            )
 
         # The new post's URN comes back in a header, not the (empty) body.
         post_urn = response.headers.get("x-restli-id") or response.headers.get(

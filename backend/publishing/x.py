@@ -25,7 +25,9 @@ class XPublisher(BasePublisher):
         )
 
         if response.status_code >= 400:
-            raise classify_http_error(response.status_code, response.text)
+            raise classify_http_error(
+                response.status_code, response.text, response.headers
+            )
 
         data = response.json().get("data", {})
         tweet_id = str(data.get("id", ""))
