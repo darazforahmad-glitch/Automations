@@ -32,9 +32,11 @@ PyJWT==2.15.1
 python-crontab==3.4.0
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.4
+PyYAML==6.0.5
 redis==8.2.1
 requests==2.34.2
 requests-oauthlib==2.0.0
+responses==0.26.3
 six==1.17.0
 sqlparse==0.6.1
 typing_extensions==4.16.0
