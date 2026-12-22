@@ -9,6 +9,7 @@ import {
 } from "react";
 
 import { ApiError, AuthError, api, isLoggedIn, subscribeToAuth } from "./api";
+import type { Paginated } from "./types";
 
 /**
  * Whether a session token exists: `null` until the browser has been read.
@@ -96,6 +97,134 @@ export function useResource<T>(
 
   // With no path there is nothing to wait for, whatever the last fetch left behind.
   return { data, error, loading: path ? loading : false, reload };
+}
+
+interface PaginatedResource<T> {
+  items: T[];
+  /** Total matching rows on the server, not just the ones loaded. */
+  count: number;
+  hasMore: boolean;
+  loading: boolean;
+  loadingMore: boolean;
+  error: string | null;
+  loadMore: () => void;
+  reload: () => void;
+}
+
+/**
+ * Fetch a DRF paginated list, following `next` on demand.
+ *
+ * `useResource` reads `.results` and drops `next`, which silently caps any
+ * list at PAGE_SIZE — the published queue would just stop showing history with
+ * no indication rows were missing.
+ *
+ * Every refresh re-fetches all loaded pages so statuses stay live across the
+ * whole list rather than only the first page. Results are de-duplicated by id
+ * because offset pagination shifts when a row is inserted mid-list.
+ */
+export function usePaginatedResource<T extends { id: number }>(
+  path: string | null,
+  { refreshMs }: { refreshMs?: number } = {},
+): PaginatedResource<T> {
+  const [urls, setUrls] = useState<string[]>(path ? [path] : []);
+  const [items, setItems] = useState<T[]>([]);
+  const [count, setCount] = useState(0);
+  const [nextUrl, setNextUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(Boolean(path));
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
+
+  // Switching filters is a different list, so start over from page one.
+  const [activePath, setActivePath] = useState(path);
+  if (path !== activePath) {
+    setActivePath(path);
+    setUrls(path ? [path] : []);
+    setItems([]);
+    setCount(0);
+    setNextUrl(null);
+    setLoading(Boolean(path));
+  }
+
+  const reload = useCallback(() => setNonce((n) => n + 1), []);
+
+  const loadMore = useCallback(() => {
+    setNextUrl((current) => {
+      if (current) {
+        setLoadingMore(true);
+        setUrls((existing) =>
+          existing.includes(current) ? existing : [...existing, current],
+        );
+      }
+      return current;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!urls.length) return;
+    let cancelled = false;
+
+    async function load() {
+      try {
+        const collected: T[] = [];
+        const seen = new Set<number>();
+        let lastPage: Paginated<T> | null = null;
+
+        for (const url of urls) {
+          const page = await api<Paginated<T>>(url);
+          for (const item of page.results) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              collected.push(item);
+            }
+          }
+          lastPage = page;
+        }
+
+        if (cancelled) return;
+        setItems(collected);
+        setCount(lastPage?.count ?? collected.length);
+        setNextUrl(lastPage?.next ?? null);
+        setError(null);
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof AuthError) {
+          setError("Your session expired. Please sign in again.");
+        } else {
+          setError(err instanceof ApiError ? err.message : "Something went wrong.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
+    }
+
+    load();
+
+    if (!refreshMs) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const timer = setInterval(load, refreshMs);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [urls, refreshMs, nonce]);
+
+  return {
+    items,
+    count,
+    hasMore: Boolean(nextUrl),
+    loading,
+    loadingMore,
+    error,
+    loadMore,
+    reload,
+  };
 }
 
 /** Wrap a mutating call with pending + error state for a button. */
