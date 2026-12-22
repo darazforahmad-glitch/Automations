@@ -1,5 +1,6 @@
 """Django settings for the social post scheduler."""
 
+import sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -133,13 +134,19 @@ STORAGES = {
 
 # --- Production hardening ---------------------------------------------------
 
+#: True while `manage.py test` is running. CI runs the suite with DEBUG off so
+#: it exercises the real production configuration, which means the SSL redirect
+#: below would turn every API request from the test client — which speaks plain
+#: HTTP — into a 301. Only the redirect stands down; the rest still applies.
+TESTING = sys.argv[1:2] == ["test"]
+
 # Only applied with DEBUG off, so local HTTP development is unaffected. Set
 # DJANGO_BEHIND_TLS=False if you terminate TLS somewhere that does not set
 # X-Forwarded-Proto, otherwise the SSL redirect will loop.
 if not DEBUG:
     BEHIND_TLS = env_bool("DJANGO_BEHIND_TLS", True)
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-    SECURE_SSL_REDIRECT = BEHIND_TLS
+    SECURE_SSL_REDIRECT = BEHIND_TLS and not TESTING
     SESSION_COOKIE_SECURE = BEHIND_TLS
     CSRF_COOKIE_SECURE = BEHIND_TLS
     SECURE_HSTS_SECONDS = 31_536_000  # 1 year
