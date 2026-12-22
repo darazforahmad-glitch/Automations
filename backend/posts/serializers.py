@@ -90,6 +90,21 @@ class PostSerializer(serializers.ModelSerializer):
     platform_counts = serializers.SerializerMethodField()
     topic_name = serializers.CharField(source="topic.name", read_only=True)
 
+    # Declared explicitly so the queryset can be narrowed to the requesting
+    # user. Left to ModelSerializer this becomes queryset=Topic.objects.all(),
+    # which accepts any topic id in the database — including someone else's.
+    # The default of none() fails closed: without a request in the context, no
+    # topic validates at all.
+    topic = serializers.PrimaryKeyRelatedField(
+        queryset=Topic.objects.none(), required=False, allow_null=True
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        request = self.context.get("request")
+        if request is not None and request.user.is_authenticated:
+            self.fields["topic"].queryset = Topic.objects.filter(user=request.user)
+
     class Meta:
         model = Post
         fields = [
